@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>소개팅 앱 — 프로필 설정</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { justify-content: center; }
+    main { padding-top: 0; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="setup-header">
+    <h1>💕 <span>소개팅</span></h1>
+    <p>프로필을 설정하고 인연을 만나보세요</p>
+  </div>
+
+  <div class="setup-form">
+    <!-- 사진 -->
+    <div class="photo-upload">
+      <img id="photo-preview" class="photo-preview"
+           src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='40' r='20' fill='%23444'/%3E%3Cellipse cx='50' cy='90' rx='35' ry='25' fill='%23444'/%3E%3C/svg%3E"
+           alt="프로필 사진" title="클릭해서 사진 업로드">
+      <input type="file" id="photo-input" accept="image/*" hidden>
+      <span class="photo-hint">📷 사진을 업로드해주세요</span>
+    </div>
+
+    <!-- 닉네임 -->
+    <div class="field">
+      <label for="nickname">닉네임</label>
+      <input type="text" id="nickname" placeholder="닉네임을 입력하세요" maxlength="10">
+    </div>
+
+    <!-- 성별 -->
+    <div class="field">
+      <label for="gender">성별</label>
+      <select id="gender">
+        <option value="">성별을 선택하세요</option>
+        <option value="male">남성</option>
+        <option value="female">여성</option>
+      </select>
+    </div>
+
+    <!-- 나이 -->
+    <div class="field">
+      <label for="age">나이</label>
+      <input type="number" id="age" placeholder="나이를 입력하세요" min="18" max="99">
+    </div>
+
+    <!-- 자기소개 -->
+    <div class="field">
+      <label for="bio">자기소개 <span style="color:var(--sub)">(선택)</span></label>
+      <textarea id="bio" placeholder="간단하게 자신을 소개해주세요 ✨"></textarea>
+    </div>
+
+    <p id="err-msg" style="color:#ef4444;font-size:.85rem;margin-bottom:12px;display:none"></p>
+    <button class="btn btn-primary" id="save-btn">시작하기 💕</button>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase.js"></script>
+<script>
+(async () => {
+  // 이미 프로필 있으면 browse로
+  if (getMe()) { location.href = 'browse.html'; return; }
+
+  const photoPreview = document.getElementById('photo-preview');
+  const photoInput   = document.getElementById('photo-input');
+  let photoFile = null;
+
+  photoPreview.addEventListener('click', () => photoInput.click());
+  photoInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    photoFile = file;
+    const reader = new FileReader();
+    reader.onload = ev => { photoPreview.src = ev.target.result; };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById('save-btn').addEventListener('click', async () => {
+    const nickname = document.getElementById('nickname').value.trim();
+    const gender   = document.getElementById('gender').value;
+    const age      = parseInt(document.getElementById('age').value);
+    const bio      = document.getElementById('bio').value.trim();
+    const errEl    = document.getElementById('err-msg');
+
+    errEl.style.display = 'none';
+
+    if (!nickname) { showErr('닉네임을 입력해주세요'); return; }
+    if (!gender)   { showErr('성별을 선택해주세요'); return; }
+    if (!age || age < 18) { showErr('만 18세 이상만 이용 가능합니다'); return; }
+
+    const btn = document.getElementById('save-btn');
+    btn.disabled = true;
+    btn.textContent = '저장 중...';
+
+    try {
+      // 1. 프로필 생성
+      const { data: profile, error } = await supabase
+        .from('profiles')
+        .insert({ nickname, gender, age, bio })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      // 2. 사진 업로드
+      let photoUrl = null;
+      if (photoFile) {
+        try {
+          photoUrl = await uploadPhoto(photoFile, profile.id);
+          await supabase.from('profiles').update({ photo_url: photoUrl }).eq('id', profile.id);
+          profile.photo_url = photoUrl;
+        } catch (_) { /* 사진 없어도 계속 진행 */ }
+      }
+
+      saveMe(profile);
+      location.href = 'browse.html';
+    } catch (e) {
+      showErr('저장 중 오류가 발생했습니다: ' + e.message);
+      btn.disabled = false;
+      btn.textContent = '시작하기 💕';
+    }
+  });
+
+  function showErr(msg) {
+    const el = document.getElementById('err-msg');
+    el.textContent = msg;
+    el.style.display = 'block';
+  }
+})();
+</script>
+</body>
+</html>

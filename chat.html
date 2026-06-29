@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>소개팅 — 채팅</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    .chat-nav {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .chat-body { padding-bottom: 8px; }
+  </style>
+</head>
+<body>
+
+<div class="chat-nav">
+  <div class="chat-header">
+    <a href="matches.html">←</a>
+    <div id="partner-photo-wrap"></div>
+    <div>
+      <div class="chat-partner-name" id="partner-name">불러오는 중...</div>
+      <div class="chat-partner-status">온라인</div>
+    </div>
+  </div>
+</div>
+
+<div class="chat-body" id="chat-body">
+  <div class="spinner"></div>
+</div>
+
+<div class="chat-input-area">
+  <div class="chat-input-row">
+    <textarea id="msg-input" placeholder="메시지를 입력하세요..." rows="1"></textarea>
+    <button class="send-btn" id="send-btn">➤</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase.js"></script>
+<script>
+(async () => {
+  const me = requireLogin();
+  const params = new URLSearchParams(location.search);
+  const matchId = params.get('id');
+
+  if (!matchId) { location.href = 'matches.html'; return; }
+
+  const body = document.getElementById('chat-body');
+  const input = document.getElementById('msg-input');
+
+  // ─── 파트너 정보 로드 ────────────────────────────────
+  let partner = null;
+  try {
+    const matches = await fetchMatches(me.id);
+    const m = matches.find(x => x.matchId === matchId);
+    if (!m) { location.href = 'matches.html'; return; }
+    partner = m.partner;
+
+    document.getElementById('partner-name').textContent = partner.nickname;
+    const photoWrap = document.getElementById('partner-photo-wrap');
+    photoWrap.innerHTML = partner.photo_url
+      ? `<img class="chat-partner-photo" src="${partner.photo_url}" alt="${partner.nickname}">`
+      : `<div class="chat-partner-photo-placeholder">👤</div>`;
+  } catch (e) {
+    body.innerHTML = `<p style="color:#ef4444;padding:20px">오류: ${e.message}</p>`;
+    return;
+  }
+
+  // ─── 기존 메시지 로드 ────────────────────────────────
+  async function loadMessages() {
+    try {
+      const msgs = await fetchMessages(matchId);
+      body.innerHTML = '';
+      if (msgs.length === 0) {
+        body.innerHTML = `
+          <div style="text-align:center;padding:40px 20px;color:var(--sub)">
+            <div style="font-size:2rem;margin-bottom:10px">💌</div>
+            <p>${partner.nickname}님과 대화를 시작해보세요!</p>
+          </div>`;
+      } else {
+        msgs.forEach(appendMessage);
+        scrollBottom();
+      }
+    } catch (e) {
+      body.innerHTML = `<p style="color:#ef4444;padding:20px">오류: ${e.message}</p>`;
+    }
+  }
+
+  function appendMessage(msg) {
+    const isMine = msg.sender_id === me.id;
+    const group = document.createElement('div');
+    group.className = `msg-group ${isMine ? 'mine' : 'theirs'}`;
+    group.dataset.msgId = msg.id;
+
+    const bubble = document.createElement('div');
+    bubble.className = `msg ${isMine ? 'msg-mine' : 'msg-theirs'}`;
+    bubble.textContent = msg.content;
+
+    const timeEl = document.createElement('div');
+    timeEl.className = 'msg-time';
+    timeEl.textContent = formatTime(msg.created_at);
+
+    group.appendChild(bubble);
+    group.appendChild(timeEl);
+    body.appendChild(group);
+  }
+
+  function scrollBottom() {
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function formatTime(iso) {
+    const d = new Date(iso);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  await loadMessages();
+
+  // ─── Supabase Realtime 구독 ───────────────────────────
+  const channel = supabase
+    .channel(`chat-${matchId}`)
+    .on('postgres_changes', {
+      event: 'INSERT',
+      schema: 'public',
+      table: 'messages',
+      filter: `match_id=eq.${matchId}`
+    }, payload => {
+      const msg = payload.new;
+      // 내가 보낸 메시지는 이미 렌더됐으면 중복 방지
+      if (document.querySelector(`[data-msg-id="${msg.id}"]`)) return;
+      appendMessage(msg);
+      scrollBottom();
+    })
+    .subscribe();
+
+  // ─── 메시지 전송 ─────────────────────────────────────
+  async function handleSend() {
+    const content = input.value.trim();
+    if (!content) return;
+
+    input.value = '';
+    input.style.height = 'auto';
+
+    try {
+      const msg = await sendMessage(matchId, me.id, content);
+      // 낙관적 UI: Realtime이 오기 전에 내 메시지 먼저 표시
+      if (!document.querySelector(`[data-msg-id="${msg.id}"]`)) {
+        appendMessage(msg);
+        scrollBottom();
+      }
+    } catch (e) {
+      alert('전송 실패: ' + e.message);
+    }
+  }
+
+  document.getElementById('send-btn').addEventListener('click', handleSend);
+
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  });
+
+  // 입력창 자동 높이
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  });
+
+  // 키보드 올라오면 스크롤
+  window.visualViewport?.addEventListener('resize', () => {
+    scrollBottom();
+  });
+})();
+</script>
+</body>
+</html>

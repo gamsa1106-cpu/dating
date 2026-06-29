@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>소개팅 — 매칭 목록</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <span class="nav-logo">💕 소개팅</span>
+    <div class="nav-links">
+      <a href="browse.html">탐색</a>
+      <a href="matches.html" class="active">매칭</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <div class="page-title">💌 나의 매칭</div>
+  <div id="list-wrap">
+    <div class="spinner"></div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase.js"></script>
+<script>
+(async () => {
+  const me = requireLogin();
+  const wrap = document.getElementById('list-wrap');
+
+  try {
+    const matches = await fetchMatches(me.id);
+
+    if (matches.length === 0) {
+      wrap.innerHTML = `
+        <div class="no-matches">
+          <div class="emoji">💔</div>
+          <p>아직 매칭이 없어요</p>
+          <p style="margin-top:6px;font-size:.85rem;color:var(--sub)">탐색 탭에서 좋아요를 눌러보세요!</p>
+          <a href="browse.html" style="display:inline-block;margin-top:18px">
+            <button class="btn btn-primary" style="width:auto;padding:12px 28px">탐색하러 가기</button>
+          </a>
+        </div>`;
+      return;
+    }
+
+    // 각 매칭의 마지막 메시지 가져오기
+    const listHtml = await Promise.all(matches.map(async m => {
+      const { data: lastMsg } = await supabase
+        .from('messages')
+        .select('content, created_at')
+        .eq('match_id', m.matchId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const preview = lastMsg ? lastMsg.content : '대화를 시작해보세요 👋';
+      const time = lastMsg ? formatTime(lastMsg.created_at) : formatTime(m.createdAt);
+      const photoHtml = m.partner.photo_url
+        ? `<img class="match-item-photo" src="${m.partner.photo_url}" alt="${m.partner.nickname}">`
+        : `<div class="match-item-photo-placeholder">👤</div>`;
+
+      return `
+        <a class="match-item" href="chat.html?id=${m.matchId}">
+          ${photoHtml}
+          <div class="match-item-info">
+            <div class="match-item-name">${m.partner.nickname}</div>
+            <div class="match-item-preview">${preview}</div>
+          </div>
+          <div class="match-item-time">${time}</div>
+        </a>`;
+    }));
+
+    wrap.innerHTML = `<div class="matches-list">${listHtml.join('')}</div>`;
+
+  } catch (e) {
+    wrap.innerHTML = `<p style="color:#ef4444">오류: ${e.message}</p>`;
+  }
+
+  function formatTime(iso) {
+    const d = new Date(iso);
+    const now = new Date();
+    const diff = (now - d) / 1000;
+    if (diff < 60) return '방금';
+    if (diff < 3600) return `${Math.floor(diff/60)}분 전`;
+    if (diff < 86400) return `${Math.floor(diff/3600)}시간 전`;
+    return `${d.getMonth()+1}/${d.getDate()}`;
+  }
+})();
+</script>
+</body>
+</html>

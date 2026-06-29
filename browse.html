@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>소개팅 — 탐색</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    main { overflow: hidden; }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <span class="nav-logo">💕 소개팅</span>
+    <div class="nav-links">
+      <a href="browse.html" class="active">탐색</a>
+      <a href="matches.html">매칭</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <div class="browse-header" id="browse-header">
+    잠깐, 불러오는 중...
+  </div>
+
+  <div class="card-area" id="card-area">
+    <div class="spinner"></div>
+  </div>
+
+  <div class="action-row">
+    <button class="action-btn btn-dislike" id="btn-dislike" title="패스">✕</button>
+    <button class="action-btn btn-like"    id="btn-like"    title="좋아요">♥</button>
+  </div>
+</main>
+
+<!-- 매칭 팝업 -->
+<div class="match-popup hidden" id="match-popup">
+  <div class="match-box">
+    <div class="match-hearts">💕</div>
+    <h2>매칭 성공! <span>💘</span></h2>
+    <p id="match-desc"></p>
+    <div class="match-avatars" id="match-avatars"></div>
+    <div class="match-btns">
+      <button class="btn btn-primary" id="match-go-chat">지금 대화하기</button>
+      <button class="btn-outline" id="match-keep">계속 탐색하기</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase.js"></script>
+<script>
+(async () => {
+  const me = requireLogin();
+
+  let profiles = [];
+  let currentIdx = 0;
+  let currentMatchId = null;
+  const THRESHOLD = 110;
+
+  await loadProfiles();
+
+  async function loadProfiles() {
+    const area = document.getElementById('card-area');
+    try {
+      profiles = await fetchProfiles(me.id, me.gender);
+      currentIdx = 0;
+      renderCards();
+    } catch (e) {
+      area.innerHTML = `<div class="empty-state"><span class="emoji">⚠️</span><p>오류: ${e.message}</p></div>`;
+    }
+  }
+
+  function updateHeader() {
+    const remaining = profiles.length - currentIdx;
+    const headerEl = document.getElementById('browse-header');
+    if (remaining > 0) {
+      headerEl.innerHTML = `<strong>${remaining}명</strong>의 이성이 기다리고 있어요`;
+    } else {
+      headerEl.innerHTML = '오늘은 여기까지예요 👋';
+    }
+  }
+
+  function renderCards() {
+    const area = document.getElementById('card-area');
+    area.innerHTML = '';
+    updateHeader();
+
+    const remaining = profiles.length - currentIdx;
+    if (remaining === 0) {
+      area.innerHTML = `
+        <div class="empty-state">
+          <span class="emoji">🌙</span>
+          <p>오늘 볼 수 있는 분들을 다 봤어요</p>
+          <p style="margin-top:6px;font-size:.82rem">내일 다시 확인해보세요</p>
+        </div>`;
+      return;
+    }
+
+    // 3장까지 렌더 (뒤에서부터 → 앞이 top)
+    const count = Math.min(3, remaining);
+    for (let i = count - 1; i >= 0; i--) {
+      const p = profiles[currentIdx + i];
+      const card = buildCard(p);
+      if (i === 0) initSwipe(card, p);
+      area.appendChild(card);
+    }
+  }
+
+  function buildCard(p) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <span class="card-hint card-hint-like">LIKE 💚</span>
+      <span class="card-hint card-hint-dislike">PASS ✕</span>
+      ${p.photo_url
+        ? `<img class="card-photo" src="${p.photo_url}" alt="${p.nickname}">`
+        : `<div class="card-photo-placeholder">${p.gender === 'female' ? '👩' : '👨'}</div>`}
+      <div class="card-info">
+        <div class="card-name">${p.nickname}, ${p.age}</div>
+        <div class="card-meta">${p.gender === 'female' ? '여성' : '남성'}</div>
+        ${p.bio ? `<div class="card-bio">${p.bio}</div>` : ''}
+      </div>`;
+    return card;
+  }
+
+  function initSwipe(card, profile) {
+    let startX = 0, startY = 0, deltaX = 0, deltaY = 0;
+    let dragging = false;
+
+    card.addEventListener('pointerdown', e => {
+      startX = e.clientX;
+      startY = e.clientY;
+      deltaX = 0; deltaY = 0;
+      dragging = true;
+      card.setPointerCapture(e.pointerId);
+      card.style.transition = 'none';
+    });
+
+    card.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      deltaX = e.clientX - startX;
+      deltaY = e.clientY - startY;
+      card.style.transform = `translate(${deltaX}px,${deltaY}px) rotate(${deltaX * 0.07}deg)`;
+
+      if (deltaX > 40) {
+        card.classList.add('hint-like');
+        card.classList.remove('hint-dislike');
+      } else if (deltaX < -40) {
+        card.classList.add('hint-dislike');
+        card.classList.remove('hint-like');
+      } else {
+        card.classList.remove('hint-like', 'hint-dislike');
+      }
+    });
+
+    card.addEventListener('pointerup', async () => {
+      if (!dragging) return;
+      dragging = false;
+      if (deltaX > THRESHOLD) {
+        await doLike(card, profile);
+      } else if (deltaX < -THRESHOLD) {
+        doPass(card);
+      } else {
+        card.style.transition = 'transform .35s cubic-bezier(.34,1.56,.64,1)';
+        card.style.transform = '';
+        card.classList.remove('hint-like', 'hint-dislike');
+      }
+    });
+  }
+
+  async function doLike(card, profile) {
+    card.classList.remove('hint-like', 'hint-dislike');
+    card.classList.add('swiping-right');
+    card.addEventListener('animationend', async () => {
+      currentIdx++;
+      renderCards();
+    }, { once: true });
+
+    try {
+      const match = await sendLike(me.id, profile.id);
+      if (match) showMatchPopup(profile, match.id);
+    } catch (_) {}
+  }
+
+  function doPass(card) {
+    card.classList.remove('hint-like', 'hint-dislike');
+    card.classList.add('swiping-left');
+    card.addEventListener('animationend', () => {
+      currentIdx++;
+      renderCards();
+    }, { once: true });
+  }
+
+  // 버튼
+  document.getElementById('btn-like').addEventListener('click', async () => {
+    const area = document.getElementById('card-area');
+    const topCard = area.querySelector('.card:last-child');
+    if (!topCard || currentIdx >= profiles.length) return;
+    const profile = profiles[currentIdx];
+    await doLike(topCard, profile);
+  });
+
+  document.getElementById('btn-dislike').addEventListener('click', () => {
+    const area = document.getElementById('card-area');
+    const topCard = area.querySelector('.card:last-child');
+    if (!topCard || currentIdx >= profiles.length) return;
+    doPass(topCard);
+  });
+
+  // 매칭 팝업
+  function showMatchPopup(partner, matchId) {
+    currentMatchId = matchId;
+    document.getElementById('match-desc').textContent =
+      `${partner.nickname}님이 나에게도 좋아요를 눌렀어요! 💌`;
+
+    const avatarsEl = document.getElementById('match-avatars');
+    avatarsEl.innerHTML = `
+      ${me.photo_url
+        ? `<img class="match-avatar" src="${me.photo_url}">`
+        : `<div class="match-avatar-placeholder">👤</div>`}
+      ${partner.photo_url
+        ? `<img class="match-avatar" src="${partner.photo_url}">`
+        : `<div class="match-avatar-placeholder">${partner.gender === 'female' ? '👩' : '👨'}</div>`}`;
+
+    document.getElementById('match-popup').classList.remove('hidden');
+  }
+
+  document.getElementById('match-go-chat').addEventListener('click', () => {
+    location.href = `chat.html?id=${currentMatchId}`;
+  });
+
+  document.getElementById('match-keep').addEventListener('click', () => {
+    document.getElementById('match-popup').classList.add('hidden');
+  });
+})();
+</script>
+</body>
+</html>
